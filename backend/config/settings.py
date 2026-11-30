@@ -41,7 +41,7 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt",
 
     # Project apps
-    "accounts",
+    "accounts.apps.AccountsConfig",
     "customer",
     "loans",
     "rd",
@@ -153,49 +153,28 @@ SIMPLE_JWT = {
 # CORS CONFIGURATION
 # ==================================================
 
-# Production frontend URL
 FRONTEND_URL = os.environ.get(
     "FRONTEND_URL",
-    "https://finance-frontend-7sof.onrender.com",
-).rstrip("/")
+    "https://finance-frontend-7sof.onrender.com"
+).strip().rstrip("/")
 
 CORS_ALLOWED_ORIGINS = [
-    # Production frontend
-    "https://finance-frontend-7sof.onrender.com",
-
-    # Local development
+    FRONTEND_URL,
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
-
-# Add FRONTEND_URL from Render environment if not already included
-if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
-    CORS_ALLOWED_ORIGINS.append(FRONTEND_URL)
 
 CORS_ALLOW_CREDENTIALS = True
 
-CORS_ALLOW_HEADERS = [
-    "accept",
-    "accept-encoding",
-    "authorization",
-    "content-type",
-    "dnt",
-    "origin",
-    "user-agent",
-    "x-csrftoken",
-    "x-requested-with",
-]
-
 # ==================================================
-# CSRF TRUSTED ORIGINS
+# CSRF CONFIGURATION
 # ==================================================
 
 CSRF_TRUSTED_ORIGINS = [
-    "https://finance-frontend-7sof.onrender.com",
+    FRONTEND_URL,
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
-
 if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(FRONTEND_URL)
 
