@@ -1,9 +1,10 @@
+
 import axios from "axios";
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL;
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 
 const api = axios.create({
-  baseURL: BASE_URL,
+  baseURL: `${BASE_URL}/api/`,
 });
 
 // Automatically attach JWT token
@@ -38,7 +39,7 @@ api.interceptors.response.use(
         }
 
         const res = await axios.post(
-          `${BASE_URL}/accounts/token/refresh/`,
+          `${BASE_URL}/api/accounts/token/refresh/`,
           { refresh }
         );
 
@@ -52,6 +53,7 @@ api.interceptors.response.use(
         localStorage.removeItem("access_token");
         localStorage.removeItem("refresh_token");
         localStorage.removeItem("user");
+
         window.location.href = "/login";
 
         return Promise.reject(refreshError);
