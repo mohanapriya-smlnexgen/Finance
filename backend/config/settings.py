@@ -35,10 +35,12 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
 
+    # Third-party apps
     "corsheaders",
     "rest_framework",
     "rest_framework_simplejwt",
 
+    # Project apps
     "accounts",
     "customer",
     "loans",
@@ -54,6 +56,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
+
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
 
@@ -92,7 +95,6 @@ WSGI_APPLICATION = "config.wsgi.application"
 # DATABASE - NEON POSTGRESQL
 # ==================================================
 
-# Database
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -108,7 +110,6 @@ DATABASES = {
         },
     }
 }
-
 # ==================================================
 # PASSWORD VALIDATION
 # ==================================================
@@ -149,18 +150,27 @@ SIMPLE_JWT = {
 }
 
 # ==================================================
-# CORS
+# CORS CONFIGURATION
 # ==================================================
 
-frontend_url = os.environ.get("FRONTEND_URL", "").rstrip("/")
+# Production frontend URL
+FRONTEND_URL = os.environ.get(
+    "FRONTEND_URL",
+    "https://finance-frontend-7sof.onrender.com",
+).rstrip("/")
 
 CORS_ALLOWED_ORIGINS = [
+    # Production frontend
+    "https://finance-frontend-7sof.onrender.com",
+
+    # Local development
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
 
-if frontend_url:
-    CORS_ALLOWED_ORIGINS.append(frontend_url)
+# Add FRONTEND_URL from Render environment if not already included
+if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(FRONTEND_URL)
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -176,15 +186,29 @@ CORS_ALLOW_HEADERS = [
     "x-requested-with",
 ]
 
-CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS.copy()
+# ==================================================
+# CSRF TRUSTED ORIGINS
+# ==================================================
+
+CSRF_TRUSTED_ORIGINS = [
+    "https://finance-frontend-7sof.onrender.com",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+if FRONTEND_URL and FRONTEND_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(FRONTEND_URL)
 
 # ==================================================
 # INTERNATIONALIZATION
 # ==================================================
 
 LANGUAGE_CODE = "en-us"
+
 TIME_ZONE = "Asia/Kolkata"
+
 USE_I18N = True
+
 USE_TZ = True
 
 # ==================================================
@@ -192,6 +216,7 @@ USE_TZ = True
 # ==================================================
 
 STATIC_URL = "/static/"
+
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 STORAGES = {
