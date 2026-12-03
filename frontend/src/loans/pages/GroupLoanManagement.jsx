@@ -24,7 +24,7 @@ const navigation = [
   { id: "members", label: "Members", icon: "♙" },
   { id: "kyc", label: "KYC Verification", icon: "✓" },
   { id: "loan-processing", label: "Loan Processing", icon: "₹" },
-  { id: "loan-collections", label: "Collections", icon: "⇄" },
+  // { id: "loan-collections", label: "Collections", icon: "⇄" },
   { id: "reports", label: "Reports", icon: "▥" },
 ];
 
@@ -575,9 +575,9 @@ export default function GroupLoanManagement() {
 
     /* COLLECTIONS */
 
-    if (active === "loan-collections") {
-      return <GroupLoanCollection groups={groups} />;
-    }
+    // if (active === "loan-collections") {
+    //   return <GroupLoanCollection groups={groups} />;
+    // }
 
     /* REPORTS */
 
