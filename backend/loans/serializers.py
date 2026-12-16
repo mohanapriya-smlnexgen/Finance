@@ -80,16 +80,123 @@ class GroupMembershipSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "joined_at"]
 
 
+
 class LoanGroupSerializer(serializers.ModelSerializer):
     member_count = serializers.SerializerMethodField()
+    contact_number = serializers.SerializerMethodField()
+    plan_name = serializers.CharField(
+        source="plan.name",
+        read_only=True
+    )
+    leader_name = serializers.SerializerMethodField()
+    loan_process_status = serializers.SerializerMethodField()
+    latest_application_id = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanGroup
         fields = "__all__"
-        read_only_fields = ["id", "created_at"]
 
     def get_member_count(self, obj):
-        return obj.memberships.filter(is_active=True).count()
+        return getattr(
+            obj,
+            "active_member_count",
+            obj.memberships.filter(is_active=True).count()
+        )
+
+    def get_contact_number(self, obj):
+        if obj.leader:
+            return getattr(obj.leader, "mobile_number", None) or "—"
+
+        # If no leader is assigned, use the first active member.
+        membership = (
+            obj.memberships
+            .filter(is_active=True)
+            .select_related("customer")
+            .first()
+        )
+
+        if membership:
+            return (
+                getattr(membership.customer, "mobile_number", None)
+                or "—"
+            )
+
+        return "—"
+
+    def get_leader_name(self, obj):
+        if obj.leader:
+            return obj.leader.get_full_name()
+
+        return "—"
+
+    def get_latest_application(self, obj):
+        applications = getattr(
+            obj,
+            "ordered_loan_applications",
+            None
+        )
+
+        if applications is not None:
+            return applications[0] if applications else None
+
+        return obj.loan_applications.order_by(
+            "-submitted_at", "-id"
+        ).first()
+
+    def get_loan_process_status(self, obj):
+        application = self.get_latest_application(obj)
+
+        if not application:
+            return "not_started"
+
+        return application.status
+
+    def get_latest_application_id(self, obj):
+        application = self.get_latest_application(obj)
+
+        return application.id if application else None
+
+
+class GroupLoanApplicationSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(
+        source="group.name",
+        read_only=True
+    )
+
+    group_code = serializers.CharField(
+        source="group.group_code",
+        read_only=True
+    )
+
+    member_count = serializers.SerializerMethodField()
+    has_schedule = serializers.SerializerMethodField()
+    installment_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = GroupLoanApplication
+        fields = "__all__"
+        read_only_fields = [
+            "status",
+            "approved_total",
+            "interest_rate",
+            "interest_method",
+            "tenure_months",
+            "repayment_frequency",
+            "submitted_at",
+            "decided_at",
+        ]
+
+    def get_member_count(self, obj):
+        return obj.group.memberships.filter(
+            is_active=True
+        ).count()
+
+    def get_has_schedule(self, obj):
+        return obj.installments.exists()
+
+    def get_installment_count(self, obj):
+        return obj.installments.count()
+
 
 
 class GroupLoanApplicationSerializer(serializers.ModelSerializer):

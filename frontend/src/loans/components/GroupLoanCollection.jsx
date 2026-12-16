@@ -1,6 +1,4 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { loanApi } from "../loanApi";
 import {
   Search,
@@ -8,154 +6,102 @@ import {
   Wallet,
   Users,
   CalendarDays,
-  ArrowRight,
   AlertCircle,
   FileText,
   CheckCircle,
+  Receipt,
+  IndianRupee,
+  ArrowLeft,
+  Save,
 } from "lucide-react";
 
+const today = new Date().toISOString().slice(0, 10);
 const money = (value) =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+const numeric = (value) => Math.max(0, Number(value || 0));
 
 function normalizeList(response) {
   if (Array.isArray(response)) return response;
   if (Array.isArray(response?.results)) return response.results;
   if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.installments)) return response.installments;
   return [];
 }
 
-function getGroupName(application) {
-  if (typeof application.group === "object") {
-    return (
-      application.group?.name ||
-      application.group?.group_name ||
-      "Group"
-    );
-  }
-
-  return (
-    application.group_name ||
-    application.group_details?.name ||
-    "Group"
-  );
-}
-
-function getStatus(application) {
-  return String(
-    application.status ||
-    application.application_status ||
-    application.loan_status ||
-    "pending"
-  ).toLowerCase();
-}
+const applicationIdOf = (app) =>
+  app?.id ?? app?.application_id ?? app?.pk ?? app?.loan_application_id ?? null;
+const statusOf = (app) =>
+  String(app?.status || app?.application_status || app?.loan_status || "")
+    .toLowerCase()
+    .replaceAll(" ", "_");
+const groupIdOf = (app) =>
+  typeof app?.group === "object" ? app.group?.id : app?.group ?? app?.group_id;
+const groupNameOf = (app) =>
+  (typeof app?.group === "object" && app.group?.name) ||
+  app?.group_name || app?.group_details?.name || "Group";
+const groupCodeOf = (app) =>
+  (typeof app?.group === "object" && app.group?.group_code) ||
+  app?.group_code || app?.group_details?.group_code || "—";
 
 function StatusBadge({ status }) {
+  const value = String(status || "pending").toLowerCase();
   const styles = {
-    disbursed: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    active: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    approved: "bg-blue-50 text-blue-700 border-blue-200",
-    pending: "bg-amber-50 text-amber-700 border-amber-200",
-    rejected: "bg-red-50 text-red-700 border-red-200",
-    completed: "bg-purple-50 text-purple-700 border-purple-200",
+    disbursed: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    active: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    partial: "border-amber-200 bg-amber-50 text-amber-700",
+    pending: "border-slate-200 bg-slate-100 text-slate-600",
+    overdue: "border-red-200 bg-red-50 text-red-700",
+    closed: "border-slate-200 bg-slate-100 text-slate-600",
   };
-
   return (
-    <span
-      className={`inline-flex rounded-full border px-3 py-1.5 text-[11px] font-bold capitalize ${
-        styles[status] ||
-        "border-slate-200 bg-slate-100 text-slate-600"
-      }`}
-    >
-      {status.replaceAll("_", " ")}
+    <span className={`inline-flex rounded-full border px-2.5 py-1 text-[10px] font-bold capitalize ${styles[value] || styles.pending}`}>
+      {value.replaceAll("_", " ")}
     </span>
   );
 }
 
-function SummaryCard({ title, value, icon, color }) {
-  const colors = {
-    blue: "bg-blue-50 text-blue-700",
-    green: "bg-emerald-50 text-emerald-700",
-    amber: "bg-amber-50 text-amber-700",
-    purple: "bg-purple-50 text-purple-700",
-  };
-
+function InfoCard({ label, value, icon: Icon }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-slate-500">{title}</p>
-        <div
-          className={`flex h-11 w-11 items-center justify-center rounded-xl ${colors[color]}`}
-        >
-          {icon}
-        </div>
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+        {Icon ? <Icon size={15} /> : null}{label}
       </div>
-
-      <h3 className="mt-4 text-2xl font-extrabold text-slate-900">
-        {value}
-      </h3>
+      <div className="mt-2 text-lg font-extrabold text-slate-900">{value}</div>
     </div>
   );
 }
 
-export default function GroupLoanCollection({ groups = [] }) {
-  const navigate = useNavigate();
-
+export default function GroupLoanCollection({ groups = [], selectedGroup = null }) {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [selectedApplication, setSelectedApplication] = useState(null);
+  const [collectionData, setCollectionData] = useState(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [selectedInstallment, setSelectedInstallment] = useState("all");
+  const [amounts, setAmounts] = useState({});
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [paymentDate, setPaymentDate] = useState(today);
+  const [reference, setReference] = useState("");
+  const [notes, setNotes] = useState("");
 
-  // =========================================
-  // LOAD LOAN APPLICATIONS
-  // =========================================
-const getApplicationId = (application) => {
-  return (
-    application?.id ??
-    application?.application_id ??
-    application?.pk ??
-    application?.loan_application_id ??
-    application?.application?.id ??
-    application?.loan_application?.id ??
-    null
-  );
-};
-  const loadApplications = useCallback(async (isRefresh = false) => {
+  const loadApplications = useCallback(async (refresh = false) => {
     try {
-      if (isRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-
+      refresh ? setRefreshing(true) : setLoading(true);
       setError("");
-
       const response = await loanApi.getApplications();
-
-console.log("FULL APPLICATION API RESPONSE:", response);
-
-const list = normalizeList(response);
-
-console.table(
-  list.map((item) => ({
-    id: item.id,
-    application_id: item.application_id,
-    pk: item.pk,
-    loan_application_id: item.loan_application_id,
-    application_number: item.application_number,
-    group_name: item.group_name,
-  }))
-);
-
-setApplications(list);
+      setApplications(normalizeList(response));
     } catch (err) {
-      setError(
-        err.message || "Unable to load group loan applications."
-      );
+      setError(err?.message || "Unable to load loan applications.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -166,365 +112,257 @@ setApplications(list);
     loadApplications();
   }, [loadApplications]);
 
-  // =========================================
-  // APPLICATION SUMMARY
-  // =========================================
-
-  const summary = useMemo(() => {
-    const disbursed = applications.filter((item) => {
-      const status = getStatus(item);
-      return ["disbursed", "active"].includes(status);
+  const eligibleApplications = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return applications.filter((app) => {
+      const isDisbursed = statusOf(app) === "disbursed";
+      const belongsToGroup = !selectedGroup ||
+        String(groupIdOf(app)) === String(selectedGroup.id);
+      const searchable = `${applicationIdOf(app) || ""} ${groupNameOf(app)} ${groupCodeOf(app)} ${app.application_number || ""}`.toLowerCase();
+      return isDisbursed && belongsToGroup && searchable.includes(needle);
     });
+  }, [applications, search, selectedGroup]);
 
-    const approved = applications.filter(
-      (item) => getStatus(item) === "approved"
-    );
+  const openApplication = useCallback(async (application) => {
+    const id = applicationIdOf(application);
+    if (!id) {
+      setError("This loan application does not contain a valid application ID.");
+      return;
+    }
+    setSelectedApplication(application);
+    setCollectionData(null);
+    setAmounts({});
+    setPaymentError("");
+    setSuccess("");
+    setSelectedInstallment("all");
+    setDetailsLoading(true);
+    try {
+      const response = await loanApi.getCollections(id);
+      setCollectionData(response || {});
+      const rows = normalizeList(response?.member_installments);
+      const outstandingRows = rows
+        .filter((row) => numeric(row.balance_due) > 0)
+        .sort((a, b) => Number(a.installment_number || 0) - Number(b.installment_number || 0));
+      const firstOutstanding = outstandingRows[0];
+      const firstInstallmentKey = firstOutstanding
+        ? String(firstOutstanding.installment ?? firstOutstanding.installment_number)
+        : "all";
+      const defaults = {};
+      rows.forEach((row) => {
+        const rowInstallmentKey = String(row.installment ?? row.installment_number);
+        // Start with the earliest unpaid EMI only. Future EMIs are not preselected.
+        defaults[row.id] = firstOutstanding && rowInstallmentKey === firstInstallmentKey
+          ? numeric(row.balance_due).toFixed(2)
+          : "0.00";
+      });
+      setSelectedInstallment(firstInstallmentKey);
+      setAmounts(defaults);
+    } catch (err) {
+      setPaymentError(err?.message || "Unable to load member-wise EMI details.");
+    } finally {
+      setDetailsLoading(false);
+    }
+  }, []);
 
-    const totalAmount = applications.reduce(
-      (sum, item) =>
-        sum +
-        Number(
-          item.loan_amount ||
-          item.approved_amount ||
-          item.amount ||
-          0
-        ),
-      0
-    );
+  // When Collect is clicked on a group, automatically open its only disbursed loan.
+  useEffect(() => {
+    if (!selectedGroup || loading || selectedApplication) return;
+    if (eligibleApplications.length === 1) openApplication(eligibleApplications[0]);
+  }, [selectedGroup, loading, eligibleApplications, selectedApplication, openApplication]);
 
-    return {
-      total: applications.length,
-      disbursed: disbursed.length,
-      approved: approved.length,
-      totalAmount,
-    };
-  }, [applications]);
-
-  // =========================================
-  // FILTER APPLICATIONS
-  // =========================================
-
-  const filteredApplications = useMemo(() => {
-    return applications.filter((item) => {
-      const status = getStatus(item);
-
-      const groupName = getGroupName(item);
-
-      const groupCode =
-        item.group_code ||
-        item.group_details?.group_code ||
-        "";
-
-      const applicationId =
-        item.id ?? item.application_id ?? "";
-
-      const searchText = [
-        applicationId,
-        groupName,
-        groupCode,
-        item.application_number,
-        item.group?.group_code,
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      const matchesSearch = searchText.includes(
-        search.toLowerCase().trim()
-      );
-
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "disbursed" &&
-          ["disbursed", "active"].includes(status)) ||
-        status === statusFilter;
-
-      return matchesSearch && matchesStatus;
-    });
-  }, [applications, search, statusFilter]);
-
-  // =========================================
-  // OPEN COLLECTION PAGE
-  // =========================================
-
-const openCollection = (application) => {
-  const applicationId = getApplicationId(application);
-
-  console.log("Selected Application:", application);
-  console.log("Extracted Application ID:", applicationId);
-
-  if (
-    applicationId === null ||
-    applicationId === undefined ||
-    applicationId === ""
-  ) {
-    setError(
-      "Application ID is missing. Check the Django API response."
-    );
-    return;
-  }
-
-  navigate(
-    `/group-loan/applications/${encodeURIComponent(applicationId)}/collections`
+  const memberRows = useMemo(
+    () => normalizeList(collectionData?.member_installments),
+    [collectionData]
   );
-};
-  // =========================================
-  // LOADING
-  // =========================================
+  const installmentOptions = useMemo(() => {
+    const map = new Map();
+    memberRows.forEach((row) => {
+      const key = String(row.installment ?? row.installment_number);
+      if (!map.has(key)) {
+        map.set(key, {
+          value: key,
+          label: `EMI ${row.installment_number ?? key}`,
+          dueDate: row.due_date,
+        });
+      }
+    });
+    return [...map.values()];
+  }, [memberRows]);
+
+  const visibleRows = useMemo(() => {
+    const rows = memberRows.filter((row) => numeric(row.balance_due) > 0);
+    if (selectedInstallment === "all") return rows;
+    return rows.filter((row) => String(row.installment ?? row.installment_number) === selectedInstallment);
+  }, [memberRows, selectedInstallment]);
+
+  const enteredAllocations = useMemo(() => {
+    return visibleRows.map((row) => ({
+      member_installment: row.id,
+      amount: numeric(amounts[row.id]),
+      balance: numeric(row.balance_due),
+    })).filter((item) => item.amount > 0);
+  }, [visibleRows, amounts]);
+  const totalCollection = enteredAllocations.reduce((sum, item) => sum + item.amount, 0);
+  const totalOutstanding = visibleRows.reduce((sum, row) => sum + numeric(row.balance_due), 0);
+  const totalPaid = memberRows.reduce((sum, row) => sum + numeric(row.paid_amount), 0);
+  const totalDue = memberRows.reduce((sum, row) => sum + numeric(row.total_due), 0);
+
+  const updateAmount = (row, value) => {
+    const cleaned = value === "" ? "" : value.replace(/[^0-9.]/g, "");
+    setAmounts((current) => ({ ...current, [row.id]: cleaned }));
+    setPaymentError("");
+  };
+
+  const fillFullBalance = () => {
+    const next = { ...amounts };
+    visibleRows.forEach((row) => { next[row.id] = numeric(row.balance_due).toFixed(2); });
+    setAmounts(next);
+  };
+
+  const clearAmounts = () => {
+    const next = { ...amounts };
+    visibleRows.forEach((row) => { next[row.id] = "0.00"; });
+    setAmounts(next);
+  };
+
+  const submitCollection = async (event) => {
+    event.preventDefault();
+    setPaymentError("");
+    setSuccess("");
+    if (!selectedApplication || !applicationIdOf(selectedApplication)) {
+      setPaymentError("Select a valid loan application first.");
+      return;
+    }
+    if (!enteredAllocations.length || totalCollection <= 0) {
+      setPaymentError("Enter a payment amount for at least one member.");
+      return;
+    }
+    const invalid = enteredAllocations.find((item) => item.amount > item.balance);
+    if (invalid) {
+      setPaymentError("A member payment cannot be greater than that member's outstanding balance.");
+      return;
+    }
+    const payload = {
+      amount: totalCollection.toFixed(2),
+      payment_method: paymentMethod,
+      payment_date: paymentDate,
+      reference: reference.trim(),
+      notes: notes.trim(),
+      allocations: enteredAllocations.map(({ member_installment, amount }) => ({
+        member_installment,
+        amount: amount.toFixed(2),
+      })),
+    };
+    try {
+      setSaving(true);
+      const response = await loanApi.createCollection(applicationIdOf(selectedApplication), payload);
+      setSuccess(`${response?.detail || "Collection saved successfully."}${response?.receipt?.receipt_number ? ` Receipt: ${response.receipt.receipt_number}` : ""}`);
+      setReference("");
+      setNotes("");
+      await openApplication(selectedApplication);
+      await loadApplications(true);
+    } catch (err) {
+      setPaymentError(err?.message || "Unable to save collection. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const goBackToApplications = () => {
+    setSelectedApplication(null);
+    setCollectionData(null);
+    setAmounts({});
+    setPaymentError("");
+    setSuccess("");
+  };
 
   if (loading) {
-    return (
-      <div className="flex min-h-[350px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white">
-        <div className="h-11 w-11 animate-spin rounded-full border-4 border-blue-100 border-t-blue-700" />
-
-        <p className="mt-4 text-sm font-semibold text-slate-600">
-          Loading loan applications...
-        </p>
-      </div>
-    );
+    return <div className="flex min-h-[280px] items-center justify-center rounded-2xl bg-white"><div className="text-sm font-semibold text-slate-500">Loading disbursed group loans…</div></div>;
   }
 
-  // =========================================
-  // MAIN UI
-  // =========================================
-
   return (
-    <div className="space-y-6">
-
-      {/* HEADER */}
-
-      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-blue-950 via-blue-900 to-blue-700 p-6 text-white shadow-lg sm:flex-row sm:items-center">
-        <div>
-          <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[10px] font-bold tracking-widest text-blue-100">
-            GROUP LOAN MANAGEMENT
-          </span>
-
-          <h1 className="mt-4 text-2xl font-extrabold sm:text-3xl">
-            Loan Collections
-          </h1>
-
-          <p className="mt-2 text-sm text-blue-100">
-            Select a loan application to manage member-wise EMI
-            collections and payment records.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => loadApplications(true)}
-          disabled={refreshing}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-sm font-bold text-white hover:bg-white/20 disabled:opacity-50"
-        >
-          <RefreshCw
-            size={17}
-            className={refreshing ? "animate-spin" : ""}
-          />
-          Refresh
-        </button>
-      </div>
-
-      {/* ERROR */}
-
-      {error && (
-        <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          <AlertCircle size={20} className="shrink-0" />
-          <p className="whitespace-pre-line">{error}</p>
-          <button
-            type="button"
-            onClick={() => setError("")}
-            className="ml-auto font-bold"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* SUMMARY */}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          title="Total Applications"
-          value={summary.total}
-          icon={<FileText size={22} />}
-          color="blue"
-        />
-
-        <SummaryCard
-          title="Disbursed / Active"
-          value={summary.disbursed}
-          icon={<CheckCircle size={22} />}
-          color="green"
-        />
-
-        <SummaryCard
-          title="Approved Applications"
-          value={summary.approved}
-          icon={<Wallet size={22} />}
-          color="amber"
-        />
-
-        <SummaryCard
-          title="Total Loan Amount"
-          value={money(summary.totalAmount)}
-          icon={<Users size={22} />}
-          color="purple"
-        />
-      </div>
-
-      {/* APPLICATION LIST */}
-
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
-        {/* SECTION HEADER */}
-
-        <div className="border-b border-slate-100 p-5 sm:p-6">
-          <h2 className="text-lg font-extrabold text-slate-900">
-            Group Loan Applications
-          </h2>
-
-          <p className="mt-1 text-sm text-slate-500">
-            Choose an application to open its collection page.
-          </p>
-
-          {/* FILTERS */}
-
-          <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-
-            <div className="relative">
-              <Search
-                size={18}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-              />
-
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search group or application ID..."
-                className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
-              />
+    <div className="space-y-5">
+      {!selectedApplication ? (
+        <>
+          <div className="flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-slate-950 via-blue-950 to-blue-800 p-5 text-white sm:flex-row sm:items-center sm:p-6">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[.18em] text-blue-200">Group loan repayments</p>
+              <h2 className="mt-2 text-xl font-extrabold sm:text-2xl">Select a disbursed loan</h2>
+              <p className="mt-1 text-sm text-blue-100">Choose the loan to collect EMI payments member by member.</p>
+              {selectedGroup && <p className="mt-2 text-xs font-bold text-white">Group: {selectedGroup.name} · {selectedGroup.group_code || ""}</p>}
             </div>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
-            >
-              <option value="all">All Applications</option>
-              <option value="disbursed">Disbursed / Active</option>
-              <option value="approved">Approved</option>
-              <option value="pending">Pending</option>
-              <option value="completed">Completed</option>
-            </select>
-          </div>
-        </div>
-
-        {/* TABLE */}
-
-        {filteredApplications.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[950px] text-left text-sm">
-
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-5 py-4 font-bold">
-                    Application ID
-                  </th>
-
-                  <th className="px-5 py-4 font-bold">
-                    Group Name
-                  </th>
-
-                  <th className="px-5 py-4 font-bold">
-                    Members
-                  </th>
-
-                  <th className="px-5 py-4 font-bold">
-                    Loan Amount
-                  </th>
-
-                  <th className="px-5 py-4 font-bold">
-                    Status
-                  </th>
-
-                  <th className="px-5 py-4 font-bold">
-                    Action
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-100">
-               {filteredApplications.map((application) => {
-  const applicationId = getApplicationId(application);
-
-  const status = getStatus(application);
-
-  return (
-    <tr key={applicationId || application.application_number}>
-      <td className="px-5 py-5">
-        <p className="font-extrabold text-blue-700">
-          #{applicationId ?? "Missing ID"}
-        </p>
-      </td>
-
-      {/* Keep your other existing columns here */}
-
-      <td className="px-5 py-5">
-        <button
-          type="button"
-          disabled={!applicationId}
-          onClick={() => openCollection(application)}
-          className="rounded-xl bg-blue-700 px-4 py-3 text-xs font-bold text-white disabled:opacity-50"
-        >
-          Collect Now →
-        </button>
-      </td>
-    </tr>
-  );
-})}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="px-5 py-16 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
-              <FileText size={27} />
-            </div>
-
-            <h3 className="mt-4 font-bold text-slate-800">
-              No Applications Found
-            </h3>
-
-            <p className="mt-2 text-sm text-slate-500">
-              {applications.length === 0
-                ? "Create and approve a group loan application first."
-                : "No applications match your search or selected status."}
-            </p>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSearch("");
-                setStatusFilter("all");
-              }}
-              className="mt-4 rounded-xl border border-blue-200 px-4 py-2.5 text-sm font-bold text-blue-700 hover:bg-blue-50"
-            >
-              Clear Filters
+            <button type="button" onClick={() => loadApplications(true)} disabled={refreshing} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold hover:bg-white/20 disabled:opacity-50">
+              <RefreshCw size={16} className={refreshing ? "animate-spin" : ""}/> Refresh loans
             </button>
           </div>
-        )}
-
-        {/* FOOTER */}
-
-        <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-5 py-4">
-          <span className="text-xs font-medium text-slate-500">
-            Showing {filteredApplications.length} of {applications.length} applications
-          </span>
-
-          <span className="text-xs font-bold text-slate-700">
-            {groups.length} Registered Groups
-          </span>
-        </div>
-      </section>
+          {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+          <div className="relative">
+            <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by group, code or application ID" className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-sm outline-none focus:border-blue-500"/>
+          </div>
+          {eligibleApplications.length ? (
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Application</th><th className="px-4 py-3">Group</th><th className="px-4 py-3">Members</th><th className="px-4 py-3">Approved loan</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Action</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{eligibleApplications.map((app) => {
+                    const id = applicationIdOf(app);
+                    return <tr key={id} className="hover:bg-slate-50"><td className="px-4 py-4 font-extrabold text-blue-700">#{id}</td><td className="px-4 py-4"><div className="font-bold text-slate-800">{groupNameOf(app)}</div><div className="text-xs text-slate-500">{groupCodeOf(app)}</div></td><td className="px-4 py-4">{app.member_count ?? "—"}</td><td className="px-4 py-4 font-bold">{money(app.approved_total ?? app.loan_amount ?? app.amount)}</td><td className="px-4 py-4"><StatusBadge status={statusOf(app)}/></td><td className="px-4 py-4"><button type="button" onClick={() => openApplication(app)} className="rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-800">Open collection</button></td></tr>;
+                  })}</tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center"><FileText className="mx-auto text-slate-400" size={30}/><h3 className="mt-3 font-bold text-slate-800">No disbursed loans available</h3><p className="mt-1 text-sm text-slate-500">Only loans with Disbursed status can receive collections. Check loan processing and disbursement first.</p></div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button type="button" onClick={goBackToApplications} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><ArrowLeft size={16}/> Back to loans</button>
+            <button type="button" onClick={() => openApplication(selectedApplication)} disabled={detailsLoading} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><RefreshCw size={15} className={detailsLoading ? "animate-spin" : ""}/> Refresh loan</button>
+          </div>
+          <div className="rounded-2xl bg-gradient-to-r from-slate-950 via-blue-950 to-blue-800 p-5 text-white sm:p-6">
+            <p className="text-[10px] font-bold uppercase tracking-[.18em] text-blue-200">Member-wise EMI collection</p>
+            <h2 className="mt-2 text-xl font-extrabold">{collectionData?.group_name || getGroupNameSafe(selectedApplication)}</h2>
+            <p className="mt-1 text-xs text-blue-100">Application #{applicationIdOf(selectedApplication)} · {groupCodeOf(selectedApplication)}</p>
+            <div className="mt-4"><StatusBadge status={collectionData?.loan_status || statusOf(selectedApplication)}/></div>
+          </div>
+          {paymentError && <div className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} className="shrink-0"/>{paymentError}</div>}
+          {success && <div className="flex gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800"><CheckCircle size={17} className="shrink-0"/>{success}</div>}
+          {detailsLoading ? <div className="rounded-xl bg-white p-10 text-center text-sm text-slate-500">Loading EMI schedule and member balances…</div> : collectionData ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <InfoCard label="Total member EMI due" value={money(totalDue)} icon={Wallet}/>
+                <InfoCard label="Total collected" value={money(totalPaid)} icon={CheckCircle}/>
+                <InfoCard label="Outstanding balance" value={money(Math.max(0, totalDue - totalPaid))} icon={IndianRupee}/>
+              </div>
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div><h3 className="font-extrabold text-slate-900">Member EMI balances</h3><p className="mt-1 text-xs text-slate-500">Enter the amount received from each member. Partial payments are supported.</p></div>
+                  <div className="flex flex-wrap gap-2"><select value={selectedInstallment} onChange={(e) => setSelectedInstallment(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="all">All outstanding EMIs</option>{installmentOptions.map((item) => <option key={item.value} value={item.value}>{item.label} · {item.dueDate || ""}</option>)}</select><button type="button" onClick={fillFullBalance} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Fill full balance</button><button type="button" onClick={clearAmounts} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Clear</button></div>
+                </div>
+                {visibleRows.length ? <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3">Member</th><th className="px-4 py-3">EMI / Due date</th><th className="px-4 py-3">EMI amount</th><th className="px-4 py-3">Paid</th><th className="px-4 py-3">Balance</th><th className="px-4 py-3">Collect now</th><th className="px-4 py-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{visibleRows.map((row) => <tr key={row.id} className="hover:bg-slate-50"><td className="px-4 py-3"><div className="font-bold text-slate-800">{row.customer_name || `Member #${row.customer_id || row.membership}`}</div><div className="text-xs text-slate-500">{row.mobile_number || "—"} · ID {row.customer_id || "—"}</div></td><td className="px-4 py-3"><div className="font-semibold">EMI {row.installment_number}</div><div className="text-xs text-slate-500">{row.due_date || "—"}</div></td><td className="px-4 py-3">{money(row.total_due)}</td><td className="px-4 py-3">{money(row.paid_amount)}</td><td className="px-4 py-3 font-bold text-amber-700">{money(row.balance_due)}</td><td className="px-4 py-3"><div className="relative max-w-[155px]"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span><input type="number" min="0" max={row.balance_due} step="0.01" value={amounts[row.id] ?? "0.00"} onChange={(e) => updateAmount(row, e.target.value)} className="w-full rounded-lg border border-slate-200 py-2 pl-7 pr-2 text-sm font-bold outline-none focus:border-blue-500"/></div></td><td className="px-4 py-3"><StatusBadge status={row.status}/></td></tr>)}</tbody></table></div> : <div className="p-8 text-center text-sm text-slate-500">No outstanding member installments for this selection.</div>}
+              </section>
+              <form onSubmit={submitCollection} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between"><div><h3 className="font-extrabold text-slate-900">Payment details</h3><p className="text-xs text-slate-500">The total amount is calculated from the member-wise allocations.</p></div><div className="rounded-xl bg-blue-50 px-4 py-3 text-right"><p className="text-[10px] font-bold uppercase tracking-wide text-blue-700">Total to collect</p><p className="text-xl font-extrabold text-blue-900">{money(totalCollection)}</p></div></div>
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="text-xs font-bold text-slate-600">Payment method<select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank Transfer</option><option value="other">Other</option></select></label>
+                  <label className="text-xs font-bold text-slate-600">Payment date<input type="date" required value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm"/></label>
+                  <label className="text-xs font-bold text-slate-600">Transaction reference<input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} placeholder="UPI / bank reference" className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm"/></label>
+                  <label className="text-xs font-bold text-slate-600">Notes<input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes" className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm"/></label>
+                </div>
+                <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between"><p className="text-xs text-slate-500">{enteredAllocations.length} member payment(s) · Outstanding in view: {money(totalOutstanding)}</p><button type="submit" disabled={saving || detailsLoading || totalCollection <= 0 || !enteredAllocations.length} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"><Save size={17}/>{saving ? "Saving collection…" : `Save collection · ${money(totalCollection)}`}</button></div>
+              </form>
+              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><div className="border-b border-slate-100 p-4"><h3 className="font-extrabold text-slate-900">Previous collections</h3></div>{normalizeList(collectionData?.collections).length ? <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-3">Receipt</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Method</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3">Member allocations</th></tr></thead><tbody className="divide-y divide-slate-100">{normalizeList(collectionData.collections).map((item) => <tr key={item.id}><td className="px-4 py-3 font-bold text-blue-700">{item.receipt_number || `#${item.id}`}</td><td className="px-4 py-3">{item.payment_date || "—"}</td><td className="px-4 py-3 capitalize">{item.payment_method || "—"}</td><td className="px-4 py-3 font-bold">{money(item.amount)}</td><td className="px-4 py-3">{normalizeList(item.allocations).map((a) => `${a.customer_name || "Member"}: ${money(a.amount)}`).join(" · ") || "—"}</td></tr>)}</tbody></table></div> : <p className="p-6 text-sm text-slate-500">No collection has been recorded for this loan yet.</p>}</section>
+            </>
+          ) : <div className="rounded-xl bg-white p-8 text-center text-sm text-slate-500">Collection details are not available. Try refreshing the loan.</div>}
+        </>
+      )}
     </div>
   );
+}
+
+function getGroupNameSafe(application) {
+  return groupNameOf(application);
 }
