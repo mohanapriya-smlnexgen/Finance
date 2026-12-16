@@ -870,7 +870,7 @@ function Dashboard() {
       ];
 
       const results = await Promise.allSettled(endpoints);
-
+      
       const [
         collectionDashboard,
         todayDues,
@@ -903,13 +903,15 @@ function Dashboard() {
       );
 
       const collectedToday = collectionDashboard
-        ? getAmount(collectionDashboard.today_collected_amount)
-        : todayPayments.reduce(
-            (sum, payment) =>
-              sum + getAmount(payment.amount || payment.total_amount),
-            0
-          );
-
+  ? getAmount(
+      collectionDashboard.collected_amount ??
+      collectionDashboard.today_collected_amount
+    )
+  : todayPayments.reduce(
+      (sum, payment) =>
+        sum + getAmount(payment.amount || payment.total_amount),
+      0
+    );
       const todayDue = collectionDashboard
         ? getAmount(collectionDashboard.today_due_amount)
         : dueList.reduce(
@@ -1149,10 +1151,10 @@ function Dashboard() {
         {/* COLLECTION PROGRESS */}
         <section>
           <CollectionProgress
-            collected={dashboardData.collectedToday}
-            due={dashboardData.todayDue}
-            loading={loading}
-          />
+  collected={dashboardData.collectedToday}
+  due={dashboardData.remainingDue}
+  loading={loading}
+/>
         </section>
 
         {/* ANALYTICS */}
