@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     GroupLoanPlanListCreateView,
     GroupLoanPlanDetailView,
+    GroupLoanReportView,
     LoanGroupListCreateView,
     LoanGroupDetailView,
     GroupMembersView,
@@ -76,5 +77,10 @@ path(
     "group-loan/applications/<int:application_id>/collections/",
     GroupCollectionView.as_view(),
     name="group-loan-collections",
+),
+path(
+    "group-loan/reports/",
+    GroupLoanReportView.as_view(),
+    name="group-loan-reports",
 ),
 ]

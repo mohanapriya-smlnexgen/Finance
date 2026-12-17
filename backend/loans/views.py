@@ -1236,3 +1236,231 @@ class GroupCollectionView(APIView):
             "loan_status": application.status,
             "loan_closed": loan_closed,
         }, status=status.HTTP_201_CREATED)
+
+class GroupLoanReportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        today = date.today()
+
+        period = request.query_params.get("period", "overall")
+        start_raw = request.query_params.get("start_date")
+        end_raw = request.query_params.get("end_date")
+
+        # -----------------------------
+        # Date range
+        # -----------------------------
+        if start_raw or end_raw:
+            start_date = parse_date(start_raw) if start_raw else None
+            end_date = parse_date(end_raw) if end_raw else None
+
+            if start_raw and not start_date:
+                raise ValidationError({
+                    "start_date": "Use YYYY-MM-DD format."
+                })
+
+            if end_raw and not end_date:
+                raise ValidationError({
+                    "end_date": "Use YYYY-MM-DD format."
+                })
+
+            if start_date and end_date and start_date > end_date:
+                raise ValidationError({
+                    "detail": "Start date cannot be after end date."
+                })
+
+        elif period == "monthly":
+            start_date = today.replace(day=1)
+            end_date = today
+
+        elif period == "weekly":
+            start_date = today - timedelta(days=today.weekday())
+            end_date = today
+
+        elif period == "overall":
+            start_date = None
+            end_date = None
+
+        else:
+            raise ValidationError({
+                "period": "Choose overall, monthly or weekly."
+            })
+
+        # -----------------------------
+        # Groups and members
+        # -----------------------------
+        groups = LoanGroup.objects.prefetch_related(
+            "memberships"
+        ).select_related("plan")
+
+        total_groups = groups.count()
+        active_groups = groups.filter(status="active").count()
+
+        forming_groups = groups.filter(
+            status__in=["forming", "pending"]
+        ).count()
+
+        total_members = GroupMembership.objects.filter(
+            is_active=True,
+            customer__is_active=True,
+        ).count()
+
+        # -----------------------------
+        # Disbursed loans
+        # -----------------------------
+        applications = GroupLoanApplication.objects.filter(
+            status__in=["disbursed", "closed"]
+        ).select_related("group")
+
+        total_disbursed = sum(
+            (
+                Decimal(str(application.approved_total or 0))
+                for application in applications
+            ),
+            Decimal("0.00"),
+        )
+
+        # -----------------------------
+        # Installment calculations
+        # -----------------------------
+        member_installments = (
+            GroupLoanMemberInstallment.objects
+            .filter(
+                installment__application__status__in=[
+                    "disbursed",
+                    "closed",
+                ]
+            )
+            .select_related(
+                "installment",
+                "installment__application",
+                "installment__application__group",
+                "membership__customer",
+            )
+        )
+
+        total_due = Decimal("0.00")
+        total_paid = Decimal("0.00")
+        outstanding = Decimal("0.00")
+        overdue = Decimal("0.00")
+
+        group_totals = {}
+
+        for item in member_installments:
+            due = Decimal(str(item.total_due or 0))
+            paid = Decimal(str(item.paid_amount or 0))
+            balance = max(Decimal("0.00"), due - paid)
+
+            total_due += due
+            total_paid += paid
+            outstanding += balance
+
+            if item.installment.due_date < today and balance > 0:
+                overdue += balance
+
+            group = item.installment.application.group
+            group_id = group.id
+
+            if group_id not in group_totals:
+                group_totals[group_id] = {
+                    "group_id": group_id,
+                    "group_name": group.name,
+                    "total_due": Decimal("0.00"),
+                    "total_collection": Decimal("0.00"),
+                    "outstanding": Decimal("0.00"),
+                    "overdue": Decimal("0.00"),
+                }
+
+            group_totals[group_id]["total_due"] += due
+            group_totals[group_id]["total_collection"] += paid
+            group_totals[group_id]["outstanding"] += balance
+
+            if item.installment.due_date < today and balance > 0:
+                group_totals[group_id]["overdue"] += balance
+
+        repayment_rate = (
+            (total_paid / total_due) * Decimal("100")
+            if total_due > 0
+            else Decimal("0.00")
+        )
+
+        # -----------------------------
+        # Collection records
+        # -----------------------------
+        collections = GroupCollection.objects.all()
+
+        if start_date:
+            collections = collections.filter(
+                payment_date__gte=start_date
+            )
+
+        if end_date:
+            collections = collections.filter(
+                payment_date__lte=end_date
+            )
+
+        period_collection = (
+            collections.aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+
+        collection_count = collections.count()
+
+        # -----------------------------
+        # Group-wise member counts
+        # -----------------------------
+        group_report = []
+
+        for group in groups:
+            active_member_count = group.memberships.filter(
+                is_active=True,
+                customer__is_active=True,
+            ).count()
+
+            financials = group_totals.get(group.id, {})
+
+            group_report.append({
+                "group_id": group.id,
+                "group_name": group.name,
+                "group_code": group.group_code,
+                "status": group.status,
+                "member_count": active_member_count,
+                "total_due": str(
+                    money(financials.get("total_due", 0))
+                ),
+                "total_collection": str(
+                    money(financials.get("total_collection", 0))
+                ),
+                "outstanding": str(
+                    money(financials.get("outstanding", 0))
+                ),
+                "overdue": str(
+                    money(financials.get("overdue", 0))
+                ),
+            })
+
+        return Response({
+            "period": period,
+            "start_date": start_date,
+            "end_date": end_date,
+
+            "summary": {
+                "total_groups": total_groups,
+                "active_groups": active_groups,
+                "forming_groups": forming_groups,
+                "total_members": total_members,
+
+                "total_disbursed": str(money(total_disbursed)),
+                "total_due": str(money(total_due)),
+                "total_collection": str(money(total_paid)),
+                "period_collection": str(money(period_collection)),
+                "outstanding": str(money(outstanding)),
+                "overdue": str(money(overdue)),
+                "repayment_rate": str(
+                    money(repayment_rate)
+                ),
+                "collection_count": collection_count,
+            },
+
+            "groups": group_report,
+        })

@@ -91,20 +91,43 @@ export const loanApi = {
   // MEMBERS AND CUSTOMERS
   // =====================================
 
+  
+  // =====================================
+  // MEMBERS AND CUSTOMERS
+  // =====================================
+
   getMembers: (groupId) =>
     request(`/api/group-loan/groups/${groupId}/members/`),
 
-  addMember: (groupId, customerId, isLeader = false) =>
-    request(
+  addMember: (groupId, customerId, isLeader = false) => {
+    const id = Number(customerId);
+
+    if (!groupId || !Number.isInteger(id) || id <= 0) {
+      throw new Error("Invalid group ID or customer ID.");
+    }
+
+    return request(
       `/api/group-loan/groups/${groupId}/members/`,
       json("POST", {
-        customer: Number(customerId),
-        is_leader: isLeader,
+        customer: id,
+        is_leader: Boolean(isLeader),
       })
-    ),
+    );
+  },
 
-  getCustomers: (query = "") =>
-    request(`/api/customer/?q=${encodeURIComponent(query)}`),
+  getCustomers: (query = "") => {
+    const params = new URLSearchParams();
+
+    if (query.trim()) {
+      // Supports DRF SearchFilter and custom q filters.
+      params.set("search", query.trim());
+      params.set("q", query.trim());
+    }
+
+    return request(
+      `/api/customer/${params.toString() ? `?${params}` : ""}`
+    );
+  },
 
   // =====================================
   // LOAN APPLICATIONS
@@ -177,6 +200,17 @@ export const loanApi = {
       json("POST", data)
     ),
 
+
+// GROUP LOAN REPORTS
+
+getGroupLoanReports: (params = {}) => {
+  const query = new URLSearchParams(params).toString();
+
+  return request(
+    `/api/group-loan/reports/${query ? `?${query}` : ""}`
+  );
+},
+
   // =====================================
   // INDIVIDUAL INSTALLMENT PAYMENTS
   // =====================================
@@ -187,3 +221,4 @@ export const loanApi = {
       json("POST", data)
     ),
 };
+
